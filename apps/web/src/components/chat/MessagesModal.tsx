@@ -44,6 +44,15 @@ interface Props {
    */
   initialOtherCharacterId?: string | null;
   /**
+   * Name + avatar of the pre-selected target, when the opener knows them.
+   *
+   * The thread pane titles itself from a friend row or an existing
+   * conversation, and a first-ever DM has neither, so without this it opened
+   * as "…" against a blank avatar. Profile and staff-card buttons both pass
+   * it; anything opening an existing thread can leave it out.
+   */
+  initialOtherPreview?: { displayName: string; avatarUrl: string | null } | null;
+  /**
    * Open another user's profile by display name. Threaded from
    * App.tsx so clicking a name / avatar in a DM bubble OR the
    * thread header opens the profile modal, same flow chat uses on
@@ -171,7 +180,7 @@ const listWidthDim = createPersistedDimension({
   ssrGuard: true,
 });
 
-export function MessagesModal({ onClose, onCommand, initialOtherUserId, initialOtherCharacterId, onOpenProfile }: Props) {
+export function MessagesModal({ onClose, onCommand, initialOtherUserId, initialOtherCharacterId, initialOtherPreview, onOpenProfile }: Props) {
   const { t } = useTranslation("chat");
   const me = useChat((s) => s.me);
   const dmConversations = useChat((s) => s.dmConversations);
@@ -263,7 +272,20 @@ export function MessagesModal({ onClose, onCommand, initialOtherUserId, initialO
     characterId: string | null;
     displayName: string;
     avatarUrl: string | null;
-  } | null>(null);
+  } | null>(
+    // Seeded from the opener, not just from the in-messenger search box.
+    // `selectedRow` in the thread pane looks for a friend row, then an
+    // existing conversation, then this; a first-ever DM from a profile or a
+    // staff card matches none of the first two.
+    initialOtherUserId && initialOtherPreview
+      ? {
+          userId: initialOtherUserId,
+          characterId: initialOtherCharacterId ?? null,
+          displayName: initialOtherPreview.displayName,
+          avatarUrl: initialOtherPreview.avatarUrl,
+        }
+      : null,
+  );
   // Inline status strips shown right under each form. Cleared
   // automatically after a few seconds so the strip doesn't shout
   // forever after a successful submit; errors stick until the next
@@ -518,6 +540,41 @@ export function MessagesModal({ onClose, onCommand, initialOtherUserId, initialO
     // shows both panes anyway, so the auto-selection just highlights
     // the row and seeds the right pane.
   }, [dmConversations, selectedTarget, convsLoadedForCharId, inboxFilterCharId]);
+
+  /**
+   * Re-target an ALREADY-OPEN messenger.
+   *
+   * `selectedTarget` is seeded in a `useState` initialiser, which only runs on
+   * mount. Profiles are routinely opened from inside a DM (that is what the
+   * profile modal's z-index is for), so when someone hits Message on one of
+   * those the messenger is already mounted and the incoming target used to be
+   * ignored outright: the store changed and nothing on screen moved.
+   *
+   * Guarded on the identity actually differing, because the effect below
+   * mirrors `selectedTarget` back into the same store field. In steady state
+   * the two agree and this is a no-op; only an explicit "message this person"
+   * moves it.
+   */
+  useEffect(() => {
+    if (!initialOtherUserId) return;
+    const incomingCharacterId = initialOtherCharacterId ?? null;
+    setSelectedTarget((cur) =>
+      cur && identityEquals(cur.userId, cur.characterId, initialOtherUserId, incomingCharacterId)
+        ? cur
+        : { userId: initialOtherUserId, characterId: incomingCharacterId },
+    );
+    if (initialOtherPreview) {
+      setComposeFallback({
+        userId: initialOtherUserId,
+        characterId: incomingCharacterId,
+        displayName: initialOtherPreview.displayName,
+        avatarUrl: initialOtherPreview.avatarUrl,
+      });
+    }
+    // Phones show one pane at a time, and the point of the click was the
+    // conversation, not the inbox.
+    setMobileView("thread");
+  }, [initialOtherUserId, initialOtherCharacterId, initialOtherPreview]);
 
   /**
    * Compose the unified list shown in the left pane. Order:

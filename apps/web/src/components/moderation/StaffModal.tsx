@@ -68,7 +68,9 @@ export function StaffModal({
 }: {
   onClose: () => void;
   /** Open a DM with this staff member (master/OOC identity). */
-  onMessage: (userId: string) => void;
+  /** Name + avatar ride along so the messenger can title a thread that does
+   *  not exist yet; staff are rarely already in your friends list. */
+  onMessage: (userId: string, displayName: string, avatarUrl: string | null) => void;
   /** Viewer's own user id, drives the "you" treatment + edit. */
   meId: string | null;
 }) {
@@ -126,7 +128,7 @@ export function StaffModal({
                   <StaffCardView
                     card={c}
                     isSelf={!!meId && c.userId === meId}
-                    onMessage={() => onMessage(c.userId)}
+                    onMessage={() => onMessage(c.userId, c.username, c.avatarUrl)}
                     onSaved={(bio, intro) =>
                       setCards((prev) =>
                         prev

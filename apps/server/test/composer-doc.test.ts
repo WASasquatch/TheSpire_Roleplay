@@ -236,12 +236,12 @@ describe("newlines (Enter=send is client-side; Shift+Enter yields \\n)", () => {
 
 describe("command passthrough", () => {
   test("a slash-command draft parses to plain spans (no marks) and serializes identically", () => {
-    const s = "/whisper someone check **this** out";
+    const s = "/give someone check **this** out";
     const d = parseChatMarkdown(s);
     // The whole command line stays a plain, unmarked span — command
     // drafts hydrate literally, delimiters and all…
     const first = d.lines[0]!.spans[0]!;
-    assert.ok(first.text.startsWith("/whisper someone check"));
+    assert.ok(first.text.startsWith("/give someone check"));
     assert.equal(first.marks, undefined);
     // …and the wire is byte-identical.
     assert.equal(serializeComposerDoc(d), s);
@@ -256,8 +256,8 @@ describe("command passthrough", () => {
   test("marks on a command line serialize as the visible plain text", () => {
     // Toolbar/inherited marks must never wrap command bytes — the
     // dispatcher needs `/` as the first byte and verbatim args.
-    const d = doc(line("text", t("/w Bob secret", ["bold"])));
-    assert.equal(serializeComposerDoc(d), "/w Bob secret");
+    const d = doc(line("text", t("/go the tavern", ["bold"])));
+    assert.equal(serializeComposerDoc(d), "/go the tavern");
   });
   test("quote/bullet blocks around a command line drop their prefixes", () => {
     assert.equal(serializeComposerDoc(doc(line("quote", t("/away")))), "/away");
@@ -272,6 +272,241 @@ describe("command passthrough", () => {
     assert.equal(composerDocPlainText(d), s);
     assert.equal(serializeComposerDoc(d), s);
   });
+});
+
+/**
+ * Body-bearing commands are the exception to the identity rule above:
+ * part of their argument text IS a message body, rendered through the
+ * same inline grammar a say is, so toolbar marks have to reach the wire
+ * (they were silently flattened, which read as "the palette colors my
+ * words in the box and posts them plain"). What stays literal is the
+ * command head, so a whole-line selection can't wrap the slash, the
+ * whisper target, the NPC name or the container's style.
+ */
+describe("emote command bodies keep their marks", () => {
+  test("a colored run in the argument reaches the wire", () => {
+    const d = doc(line("text", t("/me waves at "), t("you", undefined, { color: "#e05252" })));
+    assert.equal(serializeComposerDoc(d), '/me waves at <font color="#e05252">you</font>');
+  });
+  test("selecting the whole line leaves the command head outside the mark", () => {
+    const d = doc(line("text", t("/me waves at you", ["bold"], { color: "#e05252" })));
+    assert.equal(serializeComposerDoc(d), '/me <font color="#e05252">**waves at you**</font>');
+  });
+  test("aliases and casing match the dispatcher's", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/emote grins at "), t("Bob", ["italic"])))),
+      "/emote grins at *Bob*",
+    );
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/SHE nods to "), t("him", ["bold"])))),
+      "/SHE nods to **him**",
+    );
+  });
+  test("continuation lines are body too (block prefixes still suppressed)", () => {
+    const d = doc(
+      line("text", t("/me starts "), t("here", ["bold"])),
+      line("quote", t("and "), t("ends", ["italic"])),
+    );
+    assert.equal(serializeComposerDoc(d), "/me starts **here**\nand *ends*");
+  });
+  test("a command that merely starts with an emote name keeps the identity rule", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/method calls "), t("x", ["bold"])))),
+      "/method calls x",
+    );
+  });
+  test("NBSP after the command word is not a separator (unknown command, stays literal)", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/me waves "), t("red", undefined, { color: "#e05252" })))),
+      "/me waves red",
+    );
+  });
+  test("marked emote bodies round-trip (history recall, draft restore)", () => {
+    assertRoundTrip(doc(line("text", t("/me waves at "), t("you", undefined, { color: "#e05252" }))));
+    assertRoundTrip(doc(line("text", t("/me "), t("grins", ["bold", "italic"]))));
+  });
+  test("plain emote text is still byte-exact", () => {
+    for (const s of ["/me waves at everyone", "/me", "/me ", "/me 5*5 tokens :goblin:7:", "/me line one\nline two"]) {
+      assert.equal(serializeComposerDoc(parseChatMarkdown(s)), s);
+    }
+  });
+});
+
+describe("whisper / reply bodies keep their marks (target stays literal)", () => {
+  test("the body after the target carries marks", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/w Bob "), t("psst", undefined, { color: "#e05252" })))),
+      '/w Bob <font color="#e05252">psst</font>',
+    );
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/reply aBc123 "), t("sure", ["bold"])))),
+      "/reply aBc123 **sure**",
+    );
+  });
+  test("selecting the whole line leaves the target outside the mark", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/whisper Bob meet me", undefined, { color: "#e05252" })))),
+      '/whisper Bob <font color="#e05252">meet me</font>',
+    );
+  });
+  test("a NBSP target stays one literal token", () => {
+    const NBSP = " ";
+    assert.equal(
+      serializeComposerDoc(
+        doc(line("text", t(`/w The${NBSP}Watcher `), t("at the gate", ["italic"]))),
+      ),
+      `/w The${NBSP}Watcher *at the gate*`,
+    );
+  });
+  test("an identity token target stays literal", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/w @cid:aBc-123 "), t("hi", ["bold"])))),
+      "/w @cid:aBc-123 **hi**",
+    );
+  });
+  test("a target with no body yet keeps the identity rule", () => {
+    assert.equal(serializeComposerDoc(doc(line("text", t("/w Bob", ["bold"])))), "/w Bob");
+  });
+  test("round-trips", () => {
+    assertRoundTrip(doc(line("text", t("/w Bob "), t("psst", undefined, { color: "#e05252" }))));
+    assertRoundTrip(doc(line("text", t("/reply aBc123 "), t("sure", ["bold"]))));
+    for (const s of ["/w _Shadow_ hi", "/whisper someone plain text", "/reply aBc123 plain"]) {
+      assert.equal(serializeComposerDoc(parseChatMarkdown(s)), s);
+    }
+  });
+});
+
+describe("npc bodies keep their marks (name and inner /me stay literal)", () => {
+  test("speech body carries marks", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/npc Innkeeper "), t("Welcome", undefined, { color: "#e05252" })))),
+      '/npc Innkeeper <font color="#e05252">Welcome</font>',
+    );
+  });
+  test("the inner /me of an NPC action belongs to the head", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/npc Innkeeper /me polishes a glass", undefined, { color: "#e05252" })))),
+      '/npc Innkeeper /me <font color="#e05252">polishes a glass</font>',
+    );
+  });
+  test("/npcmode is not /npc", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/npcmode "), t("on", ["bold"])))),
+      "/npcmode on",
+    );
+  });
+  test("round-trips", () => {
+    assertRoundTrip(doc(line("text", t("/npc Innkeeper "), t("Welcome", undefined, { color: "#e05252" }))));
+    for (const s of ["/npc Innkeeper Welcome, traveler.", "/npc Innkeeper /me polishes a glass."]) {
+      assert.equal(serializeComposerDoc(parseChatMarkdown(s)), s);
+    }
+  });
+});
+
+describe("scene titles keep their marks (end keyword and image tail stay literal)", () => {
+  test("the title carries marks", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/scene "), t("The market at dusk", undefined, { color: "#e05252" })))),
+      '/scene <font color="#e05252">The market at dusk</font>',
+    );
+  });
+  test("everything from the image pipe on stays literal", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/scene The market | https://example.com/a.jpg", ["bold"])))),
+      "/scene **The market** | https://example.com/a.jpg",
+    );
+  });
+  test("/scene end (and its aliases) keeps the identity rule", () => {
+    for (const verb of ["end", "close", "stop", "END"]) {
+      assert.equal(
+        serializeComposerDoc(doc(line("text", t(`/scene ${verb}`, ["bold"])))),
+        `/scene ${verb}`,
+      );
+    }
+  });
+  test("a second line is title text, not a marked body", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/scene Dusk")), line("text", t("second", ["bold"])))),
+      "/scene Dusk\nsecond",
+    );
+  });
+  test("round-trips", () => {
+    assertRoundTrip(doc(line("text", t("/scene "), t("The market", undefined, { color: "#e05252" }))));
+    for (const s of ["/scene The market at dusk", "/scene The market | https://example.com/a.jpg", "/scene end"]) {
+      assert.equal(serializeComposerDoc(parseChatMarkdown(s)), s);
+    }
+  });
+});
+
+describe("container bodies keep their marks (style + accent stay literal)", () => {
+  test("the body under the header carries marks", () => {
+    assert.equal(
+      serializeComposerDoc(doc(
+        line("text", t("/container glass purple")),
+        line("text", t("Notice: "), t("read this", undefined, { color: "#e05252" })),
+      )),
+      '/container glass purple\nNotice: <font color="#e05252">read this</font>',
+    );
+  });
+  test("selecting everything leaves the header line literal", () => {
+    assert.equal(
+      serializeComposerDoc(doc(
+        line("text", t("/container gradient purple", ["bold"])),
+        line("text", t("body text", ["bold"])),
+      )),
+      "/container gradient purple\n**body text**",
+    );
+  });
+  test("a same-line body carries marks, the style does not", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/container glass "), t("inline body", ["italic"])))),
+      "/container glass *inline body*",
+    );
+  });
+  test("an unrecognized style keeps the identity rule (usage error, not an embed)", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/container sparkly "), t("body", ["bold"])))),
+      "/container sparkly body",
+    );
+  });
+  test("aliases work and a non-color second word is body", () => {
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/embed solid "), t("body", ["bold"])))),
+      "/embed solid **body**",
+    );
+    assert.equal(
+      serializeComposerDoc(doc(line("text", t("/card glass Some "), t("text", ["bold"])))),
+      "/card glass Some **text**",
+    );
+  });
+  test("round-trips", () => {
+    assertRoundTrip(doc(
+      line("text", t("/container glass purple")),
+      line("text", t("body", undefined, { color: "#e05252" })),
+    ));
+    for (const s of ["/container glass purple\nBody **here**", "/container glass\nline one\nline two"]) {
+      assert.equal(serializeComposerDoc(parseChatMarkdown(s)), s);
+    }
+  });
+});
+
+describe("commands with no message body still flatten every mark", () => {
+  const cases: Array<[string, string]> = [
+    ["/color ", "#ff0000"],
+    ["/go ", "the tavern"],
+    ["/topic ", "Market day"],
+    ["/roll ", "2d6"],
+    ["/give ", "The Doctor 2 gold coin"],
+    ["/duel ", "@cid:abc123XYZ"],
+  ];
+  for (const [head, rest] of cases) {
+    test(`${head.trim()} keeps its args verbatim`, () => {
+      assert.equal(
+        serializeComposerDoc(doc(line("text", t(head), t(rest, ["bold"], { color: "#e05252" })))),
+        head + rest,
+      );
+    });
+  }
 });
 
 describe("HTML paste mapping", () => {

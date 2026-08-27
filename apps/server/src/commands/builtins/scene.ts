@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { composerDocPlainText, parseChatMarkdown } from "@thekeep/shared";
 import { roomMembers, rooms } from "../../db/schema.js";
 import { addMessage, broadcastRoomState } from "../../realtime/broadcast.js";
 import { hasPermission } from "../../auth/permissions.js";
@@ -107,6 +108,11 @@ export const sceneCommand: CommandHandler = {
       sceneImageUrl = ok;
     }
     const body = isEnd ? "Scene ends." : `Scene: ${titlePart}`;
+    // The banner renders the title through the chat grammar, so a
+    // director can color or emphasize it. The Room Info bar prints the
+    // stored title as plain text, so keep the markup out of THAT copy
+    // instead of showing `<font color=...>` in the bar.
+    const plainTitle = composerDocPlainText(parseChatMarkdown(titlePart));
     await addMessage(ctx, { kind: "scene", body, sceneImageUrl });
 
     // Mirror the scene onto the room as live state for the Room Info bar
@@ -120,7 +126,7 @@ export const sceneCommand: CommandHandler = {
         .set(
           isEnd
             ? { currentSceneTitle: null, currentSceneImageUrl: null }
-            : { currentSceneTitle: titlePart, currentSceneImageUrl: sceneImageUrl },
+            : { currentSceneTitle: plainTitle, currentSceneImageUrl: sceneImageUrl },
         )
         .where(eq(rooms.id, ctx.roomId));
       await broadcastRoomState(ctx.io, ctx.db, ctx.roomId);

@@ -1033,6 +1033,22 @@ interface ChatState {
   openDmOtherUserId: string | null;
   openDmOtherCharacterId: string | null;
   /**
+   * Who the pending DM is WITH, for surfaces that open one before any
+   * conversation exists.
+   *
+   * The messenger's thread pane needs a name and avatar to render its header,
+   * and it normally finds them on a friend row or an existing conversation. A
+   * first-ever DM has neither, so opening one from a profile or a staff card
+   * left the pane titled "…" against a blank avatar: the target was selected
+   * correctly but looked like nothing had happened, so people went and found
+   * the person in the list by hand.
+   *
+   * Both of those entry points already know the name and avatar, so they hand
+   * them over here rather than the messenger paying for another lookup. Null
+   * when the DM was opened somewhere a thread already exists.
+   */
+  openDmOtherPreview: { displayName: string; avatarUrl: string | null } | null;
+  /**
    * Pending friend requests received by the current user. Source of truth
    * is `/me/friend-requests`; the store mirror powers the in-chat prompt
    * card and the DM thread's bottom-pinned banner, so both surfaces stay
@@ -1180,7 +1196,11 @@ interface ChatState {
   setDmMessages: (conversationId: string, msgs: DirectMessage[]) => void;
   appendDmMessage: (msg: DirectMessage) => void;
   updateDmMessage: (msg: DirectMessage) => void;
-  setOpenDmOtherUser: (otherUserId: string | null, otherCharacterId?: string | null) => void;
+  setOpenDmOtherUser: (
+    otherUserId: string | null,
+    otherCharacterId?: string | null,
+    preview?: { displayName: string; avatarUrl: string | null } | null,
+  ) => void;
   setDmsEnabled: (enabled: boolean) => void;
   bumpDmReseed: () => void;
 
@@ -2025,6 +2045,7 @@ export const useChat = create<ChatState>((set, get) => ({
   dmConversations: {},
   openDmOtherUserId: null,
   openDmOtherCharacterId: null,
+  openDmOtherPreview: null,
   pendingFriendRequests: [],
   setPendingFriendRequests: (list) => set({ pendingFriendRequests: list }),
   removePendingFriendRequest: (userId) =>
@@ -2083,10 +2104,18 @@ export const useChat = create<ChatState>((set, get) => ({
       dmMessagesByConv: { ...s.dmMessagesByConv, [msg.conversationId]: next },
     };
   }),
-  setOpenDmOtherUser: (otherUserId, otherCharacterId = null) => set({
+  // `preview` is left ALONE when the caller omits it, rather than reset to
+  // null. The messenger mirrors its own selection back through here on every
+  // change to tell the `dm:new` handler which thread is on screen, and that
+  // call has no preview to give; wiping the name each time would make the
+  // field useless to anything downstream of it.
+  setOpenDmOtherUser: (otherUserId, otherCharacterId = null, preview) => set((s) => ({
     openDmOtherUserId: otherUserId,
     openDmOtherCharacterId: otherUserId === null ? null : otherCharacterId,
-  }),
+    openDmOtherPreview: otherUserId === null
+      ? null
+      : (preview === undefined ? s.openDmOtherPreview : preview),
+  })),
   setDmsEnabled: (enabled) => set({ dmsEnabled: enabled }),
   bumpDmReseed: () => set((s) => ({ dmReseedTick: s.dmReseedTick + 1 })),
 

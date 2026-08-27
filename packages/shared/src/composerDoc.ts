@@ -22,6 +22,8 @@
  *   - No DOM: everything here must run under the node test harness.
  */
 
+import { isContainerColor, isContainerStyle } from "./container.js";
+
 export type ComposerInlineMark =
   | "bold"
   | "italic"
@@ -430,10 +432,160 @@ function isCommandDoc(doc: ComposerDoc): boolean {
   return (first.spans[0]?.text ?? "").startsWith("/");
 }
 
+/* =============================================================
+ * Body-bearing commands
+ *
+ * Most slash commands are literal bytes end to end (the identity path
+ * in serializeComposerDoc below). These ones END IN A MESSAGE BODY that
+ * every client renders through the same inline grammar a plain say goes
+ * through, so the composer's marks have to survive on the wire. Without
+ * this the palette painted a word in the box and posted it plain.
+ *
+ * What stays literal is the command HEAD: the `/word` plus whatever
+ * leading arguments the dispatcher matches byte-for-byte (the whisper
+ * target, the reply id, the NPC name, the container's style + accent),
+ * plus /scene's `| <image-url>` tail. Selecting the whole line and
+ * hitting a swatch therefore colors the body and leaves the command
+ * intact. Every list here is in lockstep with its builtin's name +
+ * aliases and its argument peeling (server commands/builtins/*.ts).
+ * ============================================================= */
+
+/** Emote family: no literal args, the whole argument text is the body.
+ *  The `:` shortcut for this same command always kept its marks (it
+ *  never starts with `/`, so it never took the identity path). */
+const EMOTE_COMMANDS = ["me", "he", "she", "they", "it", "em", "action", "pose", "emote"];
+
+/** Families that peel ONE literal token (target / id / name) off the
+ *  front of their argument text and treat the remainder as the body. */
+const ONE_ARG_BODY_COMMANDS = [
+  // whisper.ts: body = stripFirstToken(argsText)
+  "whisper", "wh", "w", "to", "msg", "message", "pm",
+  // reply.ts: body = argsText minus the leading message id
+  "reply", "re",
+  // npc.ts: body = argsText minus the leading NPC name
+  "npc",
+];
+
+/** container.ts: the header peels a style keyword and an optional accent
+ *  color, both from the FIRST line; the body is everything after. */
+const CONTAINER_COMMANDS = ["container", "embed", "card"];
+
+/** scene.ts: the argument is the banner title, except for the `end`
+ *  keyword and the `| <image-url>` tail, which are matched literally. */
+const SCENE_END_RE = /^(end|close|stop)$/i;
+
+/** `/word` + its separator. The whitespace class is ASCII-only, matching
+ *  the command parser's: NBSP is a word character there, so `/me` with a
+ *  NBSP after it is an unknown command, not an emote. */
+const COMMAND_WORD_RE = /^\/([^ \t\r\f\v]+)[ \t\r\f\v]*/;
+
+/** One literal argument token, plus the whitespace after it. The token
+ *  class is ASCII-only so a NBSP name stays one token (what
+ *  stripFirstToken does); the trailing run takes any whitespace. */
+const ONE_ARG_RE = /^[^ \t\r\f\v]+\s*/;
+
+/** Which part of a body-bearing command's first line is a message body.
+ *  Offsets are into that line: [head, tail) is the body, everything
+ *  outside it is literal command bytes. */
+interface CommandBodySplit {
+  head: number;
+  tail: number;
+  /** Whether the lines AFTER the first are body too. False for /scene,
+   *  whose argument is a one-line title. */
+  restIsBody: boolean;
+}
+
+/** Split the first line of a command draft into literal head, body and
+ *  literal tail, or null when the command isn't body-bearing (its args
+ *  stay byte-exact). */
+function commandBodySplit(lineText: string): CommandBodySplit | null {
+  const m = COMMAND_WORD_RE.exec(lineText);
+  if (!m) return null;
+  const word = m[1]!.toLowerCase();
+  const afterWord = m[0].length;
+  const rest = lineText.slice(afterWord);
+  const end = lineText.length;
+  if (EMOTE_COMMANDS.includes(word)) return { head: afterWord, tail: end, restIsBody: true };
+  if (ONE_ARG_BODY_COMMANDS.includes(word)) {
+    const arg = ONE_ARG_RE.exec(rest);
+    // No argument typed yet: there's no body to mark up.
+    if (!arg) return null;
+    let head = afterWord + arg[0].length;
+    // `/npc <Name> /me <act>` posts an action; that inner `/me` is
+    // matched literally by the builtin, so it belongs to the head.
+    if (word === "npc") {
+      const inner = /^\/me[ \t]+/i.exec(lineText.slice(head));
+      if (inner) head += inner[0].length;
+    }
+    return { head, tail: end, restIsBody: true };
+  }
+  if (CONTAINER_COMMANDS.includes(word)) {
+    const style = /^[a-z]+/i.exec(rest);
+    // An unrecognized style is a usage error, not an embed: leave the
+    // whole line literal so the builtin sees exactly what was typed.
+    if (!style || !isContainerStyle(style[0].toLowerCase())) return null;
+    let head = afterWord + style[0].length;
+    head += (/^[ \t]*/.exec(lineText.slice(head))![0]).length;
+    const color = /^[a-z]+/i.exec(lineText.slice(head));
+    if (color && isContainerColor(color[0].toLowerCase())) {
+      head += color[0].length;
+      head += (/^[ \t]*/.exec(lineText.slice(head))![0]).length;
+    }
+    return { head, tail: end, restIsBody: true };
+  }
+  if (word === "scene") {
+    // `/scene end` closes the scene on an exact keyword match.
+    if (SCENE_END_RE.test(rest.trim())) return null;
+    const pipe = rest.indexOf("|");
+    return {
+      head: afterWord,
+      tail: pipe >= 0 ? afterWord + pipe : end,
+      restIsBody: false,
+    };
+  }
+  return null;
+}
+
+/** The spans covering plain-text offsets [from, to); spans straddling
+ *  either boundary are trimmed and keep their marks. */
+function spansSlice(spans: ComposerSpan[], from: number, to: number): ComposerSpan[] {
+  const out: ComposerSpan[] = [];
+  let acc = 0;
+  for (const span of spans) {
+    const end = acc + span.text.length;
+    if (end > from && acc < to) {
+      const text = span.text.slice(Math.max(0, from - acc), Math.min(span.text.length, to - acc));
+      if (text) out.push({ ...span, text });
+    }
+    acc = end;
+  }
+  return out;
+}
+
 /** Doc → wire markdown. This is what gets sent over chat:input and what
  *  the 0/4000 counter counts. */
 export function serializeComposerDoc(doc: ComposerDoc): string {
   const norm = normalizeComposerDoc(doc);
+  const firstText = norm.lines[0]?.spans.map((s) => s.text).join("") ?? "";
+  const split = commandBodySplit(firstText);
+  if (split) {
+    // Command body: the head (and any tail) stays literal bytes, and the
+    // body between them serializes with its marks like any other message
+    // body. Block prefixes stay suppressed: what the dispatcher hands the
+    // renderer is the argument text, not a quote/bullet document.
+    return norm.lines
+      .map((line, idx) => {
+        if (idx === 0) {
+          return firstText.slice(0, split.head)
+            + serializeSpans(spansSlice(line.spans, split.head, split.tail), new Set())
+            + firstText.slice(split.tail);
+        }
+        return split.restIsBody
+          ? serializeSpans(line.spans, new Set())
+          : line.spans.map((s) => s.text).join("");
+      })
+      .join("\n");
+  }
   // Identity serialization for slash commands: the command pipeline must
   // receive exactly the visible text — no mark delimiters, no quote or
   // bullet prefixes — or the leading `/` stops being the first byte and
@@ -781,18 +933,44 @@ function parseSpans(text: string, depth: number, ctx: ParseCtx): ComposerSpan[] 
 /** Wire markdown → doc. Tolerant: anything the grammar doesn't cover
  *  stays literal text. */
 export function parseChatMarkdown(text: string): ComposerDoc {
-  // Slash-command drafts hydrate as literal plain text (no mark or
-  // line-prefix interpretation), mirroring the serializer's identity
-  // rule so command bytes survive draft/history round-trips unchanged.
+  const rawLines = text.split("\n");
+  // Body-bearing commands hydrate the way the serializer writes them:
+  // literal head (and tail), full inline grammar on the body, no
+  // line-prefix interpretation.
+  const split = commandBodySplit(rawLines[0] ?? "");
+  if (split) {
+    return normalizeComposerDoc({
+      lines: rawLines.map((raw, idx): ComposerLine => {
+        if (idx > 0) {
+          return {
+            kind: "text",
+            spans: split.restIsBody ? parseSpans(raw, 0, { marks: [] }) : raw ? [{ text: raw }] : [],
+          };
+        }
+        return {
+          kind: "text",
+          spans: [
+            { text: raw.slice(0, split.head) },
+            ...parseSpans(raw.slice(split.head, split.tail), 0, { marks: [] }),
+            ...(split.tail < raw.length ? [{ text: raw.slice(split.tail) }] : []),
+          ],
+        };
+      }),
+    });
+  }
+  // Every other slash-command draft hydrates as literal plain text (no
+  // mark or line-prefix interpretation), mirroring the serializer's
+  // identity rule so command bytes survive draft/history round-trips
+  // unchanged.
   if (text.startsWith("/")) {
     return normalizeComposerDoc({
-      lines: text.split("\n").map((raw): ComposerLine => ({
+      lines: rawLines.map((raw): ComposerLine => ({
         kind: "text",
         spans: raw ? [{ text: raw }] : [],
       })),
     });
   }
-  const lines = text.split("\n").map((raw): ComposerLine => {
+  const lines = rawLines.map((raw): ComposerLine => {
     if (raw === ">" || raw.startsWith("> ")) {
       return { kind: "quote", spans: parseSpans(raw === ">" ? "" : raw.slice(2), 0, { marks: [] }) };
     }

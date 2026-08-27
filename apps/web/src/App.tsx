@@ -893,6 +893,7 @@ function Chat() {
   const upsertDmConversation = useChat((s) => s.upsertDmConversation);
   const openDmOtherUserId = useChat((s) => s.openDmOtherUserId);
   const openDmOtherCharacterId = useChat((s) => s.openDmOtherCharacterId);
+  const openDmOtherPreview = useChat((s) => s.openDmOtherPreview);
   const setOpenDmOtherUser = useChat((s) => s.setOpenDmOtherUser);
   const bumpDmReseed = useChat((s) => s.bumpDmReseed);
   const setCurrentRoom = useChat((s) => s.setCurrentRoom);
@@ -3878,8 +3879,15 @@ function Chat() {
    * whichever (userId, _) conversation happened to land first in the
    * store, leaking the character→master link.
    */
-  function openDmWithUser(otherUserId: string, otherCharacterId: string | null) {
-    setOpenDmOtherUser(otherUserId, otherCharacterId);
+  function openDmWithUser(
+    otherUserId: string,
+    otherCharacterId: string | null,
+    /** Name + avatar of the person, when the caller already knows them. The
+     *  messenger needs these to title a thread that does not exist yet; see
+     *  `openDmOtherPreview` in the store. */
+     preview?: { displayName: string; avatarUrl: string | null } | null,
+  ) {
+    setOpenDmOtherUser(otherUserId, otherCharacterId, preview ?? null);
     setMessagesOpen(true);
     // Best-effort cache warm so the modal's first paint is correct.
     fetch(withIdentityQuery("/me/dms", useChat.getState().activeCharacterId), { credentials: "include" })
@@ -4681,7 +4689,12 @@ function Chat() {
                 // default inbox/friends list.
                 const oc = typeof md.otherCharacterId === "string" ? md.otherCharacterId : null;
                 useChat.getState().setDmInboxFilterCharId(n.characterId ?? null);
-                if (n.actorUserId) setOpenDmOtherUser(n.actorUserId, oc);
+                // Explicit null preview: a DM notification means the
+                // conversation already exists, so the thread pane titles
+                // itself from that. Passing nothing would leave whatever
+                // preview a previous profile-DM had set, which belongs to a
+                // different person.
+                if (n.actorUserId) setOpenDmOtherUser(n.actorUserId, oc, null);
                 setMessagesOpen(true);
               } else {
                 openNotifTarget(n.targetKind, n.targetId, n.serverId);
@@ -5238,12 +5251,14 @@ function Chat() {
                 // panel renders in "Send a message to start" mode and
                 // the first POST creates the conversation pinned to
                 // that same identity.
-                onMessage: (userId: string) => {
+                onMessage: (userId: string, displayName: string, avatarUrl: string | null) => {
                   const targetCharId = openProfile.kind === "character"
                     ? (openProfile.profile.id ?? null)
                     : null;
                   setOpenProfile(null);
-                  openDmWithUser(userId, targetCharId);
+                  // The name + avatar ride along so a first-ever DM opens
+                  // titled with the person rather than an empty "…" header.
+                  openDmWithUser(userId, targetCharId, { displayName, avatarUrl });
                 },
                 onIgnore: (name: string) => {
                   setOpenProfile(null);
@@ -5537,6 +5552,7 @@ function Chat() {
           onCommand={(text) => send(text)}
           initialOtherUserId={openDmOtherUserId}
           initialOtherCharacterId={openDmOtherCharacterId}
+          initialOtherPreview={openDmOtherPreview}
           // Open the profile modal when the DM header / bubble name is
           // clicked. Same socket-backed fetch chat's avatar-tile click
           // uses, so character vs master profile selection follows the
@@ -5590,10 +5606,12 @@ function Chat() {
         <StaffModal
           onClose={() => setStaffOpen(false)}
           meId={me.id}
-          onMessage={(userId) => {
+          onMessage={(userId, displayName, avatarUrl) => {
             // Staff cards are the master/OOC identity; open the DM there.
+            // Staff are rarely already friends, so without the name + avatar
+            // this thread would open as an untitled "…" contact.
             setStaffOpen(false);
-            openDmWithUser(userId, null);
+            openDmWithUser(userId, null, { displayName, avatarUrl });
           }}
         />
       ) : null}

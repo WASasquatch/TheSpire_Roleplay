@@ -1,6 +1,6 @@
 {
   "name": "@thekeep/shared",
-  "version": "0.35.7",
+  "version": "0.35.9",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",

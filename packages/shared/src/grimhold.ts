@@ -18,7 +18,7 @@ export const FLAIR_GRIMHOLD = "flair_grimhold";
 
 /** Display cost of the cabinet unlock. Real charge is the `cosmetics`
  *  row cost, server-side at purchase time; keep the two in sync. */
-export const GRIMHOLD_UNLOCK_COST = 3000;
+export const GRIMHOLD_UNLOCK_COST = 0;
 
 /** The six games, keyed by the bundle's internal registry keys. */
 export type GrimholdGame = "tetris" | "snake" | "archer" | "spire" | "graveward" | "voidwake";

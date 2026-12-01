@@ -73,7 +73,7 @@ export type EidolonItemCategory = (typeof EIDOLON_ITEM_CATEGORIES)[number];
 
 /** Display cost of the Eidolon Tamer unlock. Mirrors the cosmetics seed in
  *  migration 0201; the real charge is server-side at purchase time. */
-export const EIDOLON_UNLOCK_COST = 2500;
+export const EIDOLON_UNLOCK_COST = 0;
 
 /** The four hand-drawn starter species (the four starting eggs). */
 export const EIDOLON_SPECIES_IDS = ["dragon", "gargoyle", "wraith", "slime"] as const;

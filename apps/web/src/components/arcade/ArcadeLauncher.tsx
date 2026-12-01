@@ -199,7 +199,7 @@ export function ArcadeLauncher({ characterId, onLaunch, onClose }: {
                 onClick={() => void unlock()}
                 title={canAfford ? t("arcade.launcher.unlockEidolonTitle") : t("arcade.notEnoughCurrency")}
               >
-                {working ? t("arcade.launcher.unlocking") : <>{t("arcade.launcher.unlock")} · <CoinAmount amount={EIDOLON_UNLOCK_COST} /></>}
+                {working ? t("arcade.launcher.unlocking") : <>{t("arcade.launcher.unlock")} · {EIDOLON_UNLOCK_COST === 0 ? t("arcade.launcher.free") : <CoinAmount amount={EIDOLON_UNLOCK_COST} />}</>}
               </button>
             )}
           </div>
@@ -259,7 +259,7 @@ export function ArcadeLauncher({ characterId, onLaunch, onClose }: {
                 onClick={() => void unlockUrugalGame()}
                 title={canAffordUrugal ? t("arcade.launcher.unlockUrugalTitle") : t("arcade.notEnoughCurrency")}
               >
-                {urugalWorking ? t("arcade.launcher.unlocking") : <>{t("arcade.launcher.unlock")} · <CoinAmount amount={URUGAL_UNLOCK_COST} /></>}
+                {urugalWorking ? t("arcade.launcher.unlocking") : <>{t("arcade.launcher.unlock")} · {URUGAL_UNLOCK_COST === 0 ? t("arcade.launcher.free") : <CoinAmount amount={URUGAL_UNLOCK_COST} />}</>}
               </button>
             )}
             </>)}
@@ -299,7 +299,7 @@ export function ArcadeLauncher({ characterId, onLaunch, onClose }: {
                 onClick={() => void unlockGrimholdGame()}
                 title={canAffordGrimhold ? t("arcade.launcher.unlockGrimholdTitle") : t("arcade.notEnoughCurrency")}
               >
-                {grimholdWorking ? t("arcade.launcher.unlocking") : <>{t("arcade.launcher.unlock")} · <CoinAmount amount={GRIMHOLD_UNLOCK_COST} /></>}
+                {grimholdWorking ? t("arcade.launcher.unlocking") : <>{t("arcade.launcher.unlock")} · {GRIMHOLD_UNLOCK_COST === 0 ? t("arcade.launcher.free") : <CoinAmount amount={GRIMHOLD_UNLOCK_COST} />}</>}
               </button>
             )}
           </div>

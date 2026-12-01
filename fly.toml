@@ -71,10 +71,10 @@ primary_region = "sjc"
   path = "/health"
 
 [[vm]]
-  # Dedicated CPU (not shared) — shared-cpu-1x got CPU-throttled under live
-  # load, blocking the synchronous-SQLite event loop until even static 304s
-  # took 18s and health checks failed. performance-1x removes the throttling;
-  # 2GB ends the GC pressure from the old 512MB. Must stay in sync with the
-  # live machine or `fly deploy` reverts it.
-  size = "performance-1x"
-  memory = "2048mb"
+  # Budget size. Steady-state RSS is ~500MB, so 1GB leaves headroom where
+  # 512MB caused GC pressure. Shared CPU can throttle under bursty load
+  # (synchronous SQLite blocks the event loop, health checks fail); if that
+  # returns, performance-1x / 2048mb is the known-good fallback. Must stay in
+  # sync with the live machine or `fly deploy` reverts it.
+  size = "shared-cpu-1x"
+  memory = "1024mb"

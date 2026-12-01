@@ -18,7 +18,7 @@ export const FLAIR_URUGAL_DESCENT = "flair_urugal_descent";
 
 /** Display cost of the Urugal's Descent unlock. The real charge is
  *  server-side at purchase time (later phase). */
-export const URUGAL_UNLOCK_COST = 2000;
+export const URUGAL_UNLOCK_COST = 0;
 
 /* ---------------------------------------------------------------------
  * Reward curve — deliberately modest, well below RP earning rates, and
